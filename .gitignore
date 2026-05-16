@@ -1,0 +1,10 @@
+node_modules
+server_tapes
+src/server/dist
+src/server/Accounts.json
+src/server/saves/
+src/server/data/saves/
+temp
+.DS_Store
+build/
+logs/

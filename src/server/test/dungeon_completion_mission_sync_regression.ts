@@ -1,0 +1,536 @@
+import { strict as assert } from 'assert';
+import * as path from 'path';
+import { GlobalState } from '../core/GlobalState';
+import { LevelConfig } from '../core/LevelConfig';
+import { getClientLevelScope } from '../core/LevelScope';
+import { MissionLoader } from '../data/MissionLoader';
+import { MissionID } from '../data/runtime';
+import { LevelHandler } from '../handlers/LevelHandler';
+import { MissionHandler } from '../handlers/MissionHandler';
+import { BitBuffer } from '../network/protocol/bitBuffer';
+import { BitReader } from '../network/protocol/bitReader';
+
+type SentPacket = {
+    id: number;
+    payload: Buffer;
+};
+
+type FakeClient = {
+    token: number;
+    currentLevel: string;
+    levelInstanceId: string;
+    currentRoomId: number;
+    playerSpawned: boolean;
+    forcedDungeonCompletionScope: string;
+    userId: number | null;
+    character: {
+        name: string;
+        level: number;
+        xp?: number;
+        gold?: number;
+        CurrentLevel: { name: string; x: number; y: number };
+        PreviousLevel: { name: string; x: number; y: number };
+        missions: Record<string, Record<string, number>>;
+        questTrackerState: number;
+        lastCompletedDungeonLevel?: string;
+    };
+    characters?: any[];
+    entities: Map<number, unknown>;
+    sentPackets: SentPacket[];
+    send: (id: number, payload: Buffer) => void;
+    sendBitBuffer: (id: number, bb: BitBuffer) => void;
+};
+
+function ensureDataLoaded(): void {
+    const dataDir = path.resolve(__dirname, '../data');
+    if (!LevelConfig.has('DreamDragonDungeon') || !LevelConfig.has('CH_MiniMission1')) {
+        LevelConfig.load(dataDir);
+    }
+    if (!MissionLoader.getMissionDef(MissionID.SlayTheDragon) || !MissionLoader.getMissionDef(MissionID.ClearMini1)) {
+        MissionLoader.load(dataDir);
+    }
+}
+
+function createFakeClient(): FakeClient {
+    const sentPackets: SentPacket[] = [];
+
+    return {
+        token: 7777,
+        currentLevel: 'DreamDragonDungeon',
+        levelInstanceId: 'dragon-flow',
+        currentRoomId: 1,
+        playerSpawned: true,
+        forcedDungeonCompletionScope: 'DreamDragonDungeon#dragon-flow',
+        userId: null,
+        character: {
+            name: 'DragonFlowTester',
+            level: 2,
+            xp: 0,
+            gold: 0,
+            CurrentLevel: { name: 'DreamDragonDungeon', x: 0, y: 0 },
+            PreviousLevel: { name: 'NewbieRoad', x: 1421, y: 826 },
+            missions: {
+                [String(MissionID.KillNephit)]: {
+                    state: 3,
+                    currCount: 1,
+                    claimed: 1,
+                    complete: 1
+                },
+                [String(MissionID.SlayTheDragon)]: {
+                    state: 1,
+                    currCount: 0
+                }
+            },
+            questTrackerState: 100
+        },
+        entities: new Map(),
+        sentPackets,
+        send(id: number, payload: Buffer): void {
+            sentPackets.push({ id, payload: Buffer.from(payload) });
+        },
+        sendBitBuffer(id: number, bb: BitBuffer): void {
+            sentPackets.push({ id, payload: bb.toBuffer() });
+        }
+    };
+}
+
+function createForgottenForgeClient(): FakeClient {
+    const client = createFakeClient();
+    client.currentLevel = 'OMM_Mission6';
+    client.levelInstanceId = 'forgotten-forge-flow';
+    client.forcedDungeonCompletionScope = 'OMM_Mission6#forgotten-forge-flow';
+    client.character.name = 'ForgottenForgeTester';
+    client.character.level = 17;
+    client.character.CurrentLevel = { name: 'OMM_Mission6', x: 0, y: 0 };
+    client.character.PreviousLevel = { name: 'OldMineMountain', x: 189, y: 1335 };
+    client.character.missions = {
+        [String(MissionID.DeliverToSwamp)]: {
+            state: 3,
+            currCount: 1,
+            claimed: 1,
+            complete: 1
+        },
+        [String(MissionID.AbandonedArmory)]: {
+            state: 3,
+            currCount: 1,
+            claimed: 1,
+            complete: 1
+        }
+    };
+    client.character.questTrackerState = 100;
+    client.sentPackets.length = 0;
+    return client;
+}
+
+function createLordTillyRestClient(): FakeClient {
+    const client = createFakeClient();
+    client.currentLevel = 'CH_Mission4';
+    client.levelInstanceId = 'lord-tilly-rest-flow';
+    client.forcedDungeonCompletionScope = 'CH_Mission4#lord-tilly-rest-flow';
+    client.character.name = 'LordTillyRestTester';
+    client.character.level = 12;
+    client.character.CurrentLevel = { name: 'CH_Mission4', x: 0, y: 0 };
+    client.character.PreviousLevel = { name: 'CemeteryHill', x: 7469, y: 385 };
+    client.character.missions = {
+        [String(MissionID.JackalTreasure)]: {
+            state: 3,
+            currCount: 1,
+            claimed: 1,
+            complete: 1
+        },
+        [String(MissionID.MissingPappy)]: {
+            state: 1,
+            currCount: 0
+        }
+    };
+    client.character.questTrackerState = 100;
+    client.sentPackets.length = 0;
+    return client;
+}
+
+function createMeyloursEmbersClient(): FakeClient {
+    const client = createFakeClient();
+    client.currentLevel = 'OMM_Mission11';
+    client.levelInstanceId = 'meylours-embers-flow';
+    client.forcedDungeonCompletionScope = 'OMM_Mission11#meylours-embers-flow';
+    client.character.name = 'MeyloursEmbersTester';
+    client.character.level = 18;
+    client.character.xp = 0;
+    client.character.gold = 0;
+    client.character.CurrentLevel = { name: 'OMM_Mission11', x: 0, y: 0 };
+    client.character.PreviousLevel = { name: 'OldMineMountain', x: 189, y: 1335 };
+    client.character.missions = {
+        [String(MissionID.DeliverToSwamp)]: {
+            state: 3,
+            currCount: 1,
+            claimed: 1,
+            complete: 1
+        },
+        [String(MissionID.DragonsQuarry)]: {
+            state: 3,
+            currCount: 1,
+            claimed: 1,
+            complete: 1
+        },
+        [String(MissionID.CutToTheHeart)]: {
+            state: 1,
+            currCount: 0
+        }
+    };
+    client.character.questTrackerState = 100;
+    client.sentPackets.length = 0;
+    return client;
+}
+
+function createCemeteryMiniClient(): FakeClient {
+    const client = createFakeClient();
+    client.currentLevel = 'CH_MiniMission1';
+    client.levelInstanceId = 'lady-ellen-full-clear-flow';
+    client.forcedDungeonCompletionScope = '';
+    client.character.name = 'LadyEllenFullClearTester';
+    client.character.level = 11;
+    client.character.CurrentLevel = { name: 'CH_MiniMission1', x: 0, y: 0 };
+    client.character.PreviousLevel = { name: 'CemeteryHill', x: 7469, y: 385 };
+    client.character.missions = {
+        [String(MissionID.DeliverToSwamp)]: {
+            state: 3,
+            currCount: 1,
+            claimed: 1,
+            complete: 1
+        }
+    };
+    client.character.questTrackerState = 72;
+    client.sentPackets.length = 0;
+    client.characters = [client.character];
+    return client;
+}
+
+function createLevelCompletePacket(progress: number = 100, remainingKills: number = 0, requiredKills: number = 1): Buffer {
+    const bb = new BitBuffer(false);
+    bb.writeMethod9(progress);
+    bb.writeMethod9(209122);
+    bb.writeMethod9(155);
+    bb.writeMethod9(0);
+    bb.writeMethod9(0);
+    bb.writeMethod9(remainingKills);
+    bb.writeMethod9(requiredKills);
+    bb.writeMethod9(10);
+    return bb.toBuffer();
+}
+
+function createQuestProgressPacket(progress: number): Buffer {
+    const bb = new BitBuffer(false);
+    bb.writeMethod4(progress);
+    return bb.toBuffer();
+}
+
+function sleep(ms: number): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function decodeMissionAddedPacket(payload: Buffer): { missionId: number; active: number } {
+    const br = new BitReader(payload);
+    return {
+        missionId: br.readMethod4(),
+        active: br.readMethod6(1)
+    };
+}
+
+function decodeMissionCompleteUiPacket(payload: Buffer): { missionId: number; stars: number; score: number } {
+    const br = new BitReader(payload);
+    return {
+        missionId: br.readMethod4(),
+        stars: br.readMethod15() ? br.readMethod6(4) : 0,
+        score: br.readMethod4()
+    };
+}
+
+async function testDungeonCompletionSyncsReadyMissionStateImmediately(): Promise<void> {
+    const client = createFakeClient();
+    client.character.questTrackerState = 64;
+
+    await MissionHandler.handleSetLevelComplete(client as never, createLevelCompletePacket(5, 19, 20));
+
+    assert.equal(
+        Number(client.character.missions[String(MissionID.SlayTheDragon)]?.state ?? 0),
+        2,
+        "The Dragon's Dream should become ready to turn in after dungeon completion"
+    );
+
+    const missionAdded = client.sentPackets.find((packet) => packet.id === 0x85);
+    assert.ok(
+        missionAdded,
+        'dungeon completion should push an immediate mission snapshot so the client quest flow updates without relogging'
+    );
+    assert.deepEqual(
+        decodeMissionAddedPacket(missionAdded!.payload),
+        {
+            missionId: MissionID.SlayTheDragon,
+            active: 0
+        },
+        'ready-to-turn-in dungeon missions should be sent back as inactive snapshots immediately after completion'
+    );
+    assert.equal(
+        client.sentPackets.some((packet) => packet.id === 0x86),
+        true,
+        'dungeon completion should still emit the mission-complete packet'
+    );
+    assert.equal(
+        client.sentPackets.some((packet) => packet.id === 0x84),
+        false,
+        'dungeon completion should not show the reward UI for missions that still require an NPC turn-in'
+    );
+    assert.equal(
+        client.character.questTrackerState,
+        100,
+        'dungeon completion should move the live quest tracker state to 100 immediately'
+    );
+    assert.equal(
+        client.character.lastCompletedDungeonLevel,
+        'DreamDragonDungeon',
+        'dungeon completion should remember which exact dungeon supplied the global 100% tracker state'
+    );
+    assert.equal(
+        client.sentPackets.some((packet) => packet.id === 0xB7),
+        true,
+        'even low incoming progress should be overridden so the client shows the dungeon as finished immediately'
+    );
+}
+
+async function testLordTillyRestWaitsForNpcRewardClaim(): Promise<void> {
+    const client = createLordTillyRestClient();
+
+    await MissionHandler.handleSetLevelComplete(client as never, createLevelCompletePacket(100, 0, 1));
+
+    assert.equal(
+        Number(client.character.missions[String(MissionID.MissingPappy)]?.state ?? 0),
+        2,
+        "Lord Tilly's Rest should become ready to turn in after dungeon completion"
+    );
+    assert.equal(
+        client.character.missions[String(MissionID.MissingPappy)]?.claimed,
+        undefined,
+        "Lord Tilly's Rest should not be marked claimed before talking to the return NPC"
+    );
+    assert.equal(
+        client.sentPackets.some((packet) => packet.id === 0x86),
+        true,
+        "Lord Tilly's Rest should still emit the mission-complete notification"
+    );
+    assert.equal(
+        client.sentPackets.some((packet) => packet.id === 0x84),
+        false,
+        "Lord Tilly's Rest should not open the reward UI until the return NPC turn-in"
+    );
+}
+
+async function testDungeonCompletionDoesNotCreateUnstartedMission(): Promise<void> {
+    const client = createForgottenForgeClient();
+
+    await MissionHandler.handleSetLevelComplete(client as never, createLevelCompletePacket(100, 0, 1));
+
+    assert.equal(
+        Number(client.character.missions[String(MissionID.ForgottenForge)]?.state ?? 0),
+        0,
+        'dungeon completion should not create a Forgotten Forge mission that the character never accepted'
+    );
+    assert.equal(
+        Number(client.character.missions[String(MissionID.ForgottenForge)]?.currCount ?? 0),
+        0,
+        'unstarted dungeon missions should not be shown as 1/1 after completion'
+    );
+    assert.equal(
+        client.character.lastCompletedDungeonLevel,
+        undefined,
+        'unstarted dungeon completion should not overwrite the last completed mission turn-in target'
+    );
+
+    const missionAdded = client.sentPackets.find((packet) => packet.id === 0x85);
+    assert.equal(
+        missionAdded,
+        undefined,
+        'unstarted dungeon completion should not send a surprise mission snapshot'
+    );
+    assert.equal(
+        client.sentPackets.some((packet) => packet.id === 0x84),
+        false,
+        'unstarted dungeon completion should not emit a mission reward UI'
+    );
+}
+
+async function testAcceptedForgottenForgeCompletionWaitsForTurnIn(): Promise<void> {
+    const client = createForgottenForgeClient();
+    client.character.missions[String(MissionID.ForgottenForge)] = {
+        state: 1,
+        currCount: 0
+    };
+
+    await MissionHandler.handleSetLevelComplete(client as never, createLevelCompletePacket(100, 0, 1));
+
+    assert.equal(
+        Number(client.character.missions[String(MissionID.ForgottenForge)]?.state ?? 0),
+        2,
+        'accepted Forgotten Forge should become ready to turn in after completion'
+    );
+    assert.equal(
+        Number(client.character.missions[String(MissionID.ForgottenForge)]?.currCount ?? 0),
+        1,
+        'accepted Forgotten Forge should persist completed objective count'
+    );
+    assert.equal(
+        client.character.lastCompletedDungeonLevel,
+        'OMM_Mission6',
+        'accepted Forgotten Forge should remember the completed dungeon level for turn-in repair'
+    );
+
+    const missionAdded = client.sentPackets.find((packet) => packet.id === 0x85);
+    assert.ok(missionAdded, 'accepted dungeon completion should sync the ready-to-turn-in mission snapshot');
+    assert.deepEqual(decodeMissionAddedPacket(missionAdded!.payload), {
+        missionId: MissionID.ForgottenForge,
+        active: 0
+    });
+}
+
+async function testMeyloursEmbersClaimsAdohiRewardAndPrimesGlades(): Promise<void> {
+    const client = createMeyloursEmbersClient();
+
+    await MissionHandler.handleSetLevelComplete(client as never, createLevelCompletePacket(100, 0, 1));
+
+    assert.equal(
+        Number(client.character.missions[String(MissionID.CutToTheHeart)]?.state ?? 0),
+        3,
+        "Meylour's Embers should be claimed immediately after the dungeon completes"
+    );
+    assert.equal(
+        client.character.missions[String(MissionID.CutToTheHeart)]?.claimed,
+        1,
+        "Meylour's Embers should not wait for another Adohi turn-in"
+    );
+    assert.equal(
+        Number(client.character.missions[String(MissionID.HeadToTheGlades)]?.state ?? 0),
+        2,
+        'Emerald Glades should be primed as the next travel quest'
+    );
+    assert.equal(Number(client.character.xp ?? 0), 5, 'Adohi reward XP should be granted');
+    assert.equal(Number(client.character.gold ?? 0), 5, 'Adohi reward gold should be granted');
+
+    const gladesAdded = client.sentPackets.find((packet) => {
+        if (packet.id !== 0x85) {
+            return false;
+        }
+        return decodeMissionAddedPacket(packet.payload).missionId === MissionID.HeadToTheGlades;
+    });
+    assert.ok(gladesAdded, 'Emerald Glades should be pushed to the client after Meylour completes');
+    assert.deepEqual(decodeMissionAddedPacket(gladesAdded!.payload), {
+        missionId: MissionID.HeadToTheGlades,
+        active: 0
+    });
+    assert.equal(
+        client.sentPackets.some((packet) => packet.id === 0x84),
+        true,
+        'Meylour completion should still show the Adohi mission reward UI'
+    );
+}
+
+async function testCemeteryMiniDungeonStartsMissionOnEntry(): Promise<void> {
+    const client = createCemeteryMiniClient();
+
+    await MissionHandler.prepareFullClearDungeonEntry(client as never);
+    MissionHandler.syncFullClearDungeonEntryMissionToClient(client as never);
+
+    assert.equal(
+        Number(client.character.missions[String(MissionID.ClearMini1)]?.state ?? 0),
+        1,
+        'Cemetery Hill mini tomb entry should start its matching clear mission'
+    );
+    assert.equal(
+        Number(client.character.questTrackerState ?? -1),
+        0,
+        'Cemetery Hill mini tomb entry should reset the dungeon progress tracker'
+    );
+    const missionAdded = client.sentPackets.find((packet) => packet.id === 0x85);
+    assert.ok(
+        missionAdded,
+        'Cemetery Hill mini tomb entry should push the active mission snapshot to the client'
+    );
+    assert.deepEqual(decodeMissionAddedPacket(missionAdded!.payload), {
+        missionId: MissionID.ClearMini1,
+        active: 1
+    });
+}
+
+async function testCemeteryMiniDungeonCompletesOnlyFromFullClearProgress(): Promise<void> {
+    const client = createCemeteryMiniClient();
+    client.character.missions[String(MissionID.ClearMini1)] = {
+        state: 1,
+        currCount: 0
+    };
+    const levelScope = getClientLevelScope(client as never);
+    const finalEnemy = {
+        id: 91001,
+        name: 'Mummy14',
+        isPlayer: false,
+        team: 2,
+        entState: 6,
+        hp: 0,
+        dead: true,
+        clientSpawned: true,
+        ownerToken: client.token,
+        roomId: 1
+    };
+
+    GlobalState.sessionsByToken.set(client.token, client as never);
+    GlobalState.levelEntities.set(levelScope, new Map<number, any>());
+
+    await MissionHandler.handleForcedDungeonBossCompletion(client as never, finalEnemy);
+    await sleep(MissionHandler.DUNGEON_COMPLETION_SKIT_SETTLE_MS + 100);
+
+    assert.equal(
+        client.sentPackets.some((packet) => packet.id === 0x87),
+        false,
+        'Cemetery Hill mini tombs should not complete from last-hostile death alone'
+    );
+
+    await LevelHandler.handleQuestProgressUpdate(client as never, createQuestProgressPacket(100));
+    await sleep(MissionHandler.DUNGEON_COMPLETION_SKIT_SETTLE_MS + 100);
+
+    assert.equal(
+        client.sentPackets.some((packet) => packet.id === 0x87),
+        true,
+        'Cemetery Hill mini tombs should show the dungeon completion screen at 100% progress'
+    );
+    assert.equal(
+        Number(client.character.missions[String(MissionID.ClearMini1)]?.state ?? 0),
+        3,
+        'Cemetery Hill mini tomb completion should claim the matching clear mission'
+    );
+}
+
+async function main(): Promise<void> {
+    const sessionsByToken = new Map(GlobalState.sessionsByToken);
+    const levelEntities = new Map(GlobalState.levelEntities);
+    ensureDataLoaded();
+    try {
+        await testDungeonCompletionSyncsReadyMissionStateImmediately();
+        await testLordTillyRestWaitsForNpcRewardClaim();
+        await testDungeonCompletionDoesNotCreateUnstartedMission();
+        await testAcceptedForgottenForgeCompletionWaitsForTurnIn();
+        await testMeyloursEmbersClaimsAdohiRewardAndPrimesGlades();
+        GlobalState.sessionsByToken.clear();
+        GlobalState.levelEntities.clear();
+        await testCemeteryMiniDungeonStartsMissionOnEntry();
+        GlobalState.sessionsByToken.clear();
+        GlobalState.levelEntities.clear();
+        await testCemeteryMiniDungeonCompletesOnlyFromFullClearProgress();
+    } finally {
+        GlobalState.sessionsByToken = sessionsByToken;
+        GlobalState.levelEntities = levelEntities;
+    }
+    console.log('dungeon_completion_mission_sync_regression: ok');
+}
+
+void main().catch((error) => {
+    console.error('dungeon_completion_mission_sync_regression: failed');
+    console.error(error);
+    process.exitCode = 1;
+});
